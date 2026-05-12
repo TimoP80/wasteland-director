@@ -1,0 +1,121 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{MODEL_NAME}}-blue
+  namespace: ml-serving
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: {{MODEL_NAME}}
+      color: blue
+  template:
+    metadata:
+      labels:
+        app: {{MODEL_NAME}}
+        color: blue
+    spec:
+      containers:
+      - name: model-server
+        image: gcr.io/wasteland/{{MODEL_NAME}}:{{VERSION}}
+        ports:
+        - containerPort: 8080
+        env:
+        - name: MODEL_NAME
+          value: "{{MODEL_NAME}}"
+        - name: MODEL_VERSION
+          value: "{{VERSION}}"
+        - name: MODEL_REGISTRY_PATH
+          value: "/models"
+        resources:
+          requests:
+            cpu: "500m"
+            memory: "1Gi"
+          limits:
+            cpu: "2"
+            memory: "4Gi"
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        volumeMounts:
+        - name: model-volume
+          mountPath: /models
+      volumes:
+      - name: model-volume
+        persistentVolumeClaim:
+          claimName: {{MODEL_NAME}}-models-pvc
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{MODEL_NAME}}-green
+  namespace: ml-serving
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: {{MODEL_NAME}}
+      color: green
+  template:
+    metadata:
+      labels:
+        app: {{MODEL_NAME}}
+        color: green
+    spec:
+      containers:
+      - name: model-server
+        image: gcr.io/wasteland/{{MODEL_NAME}}:{{VERSION}}
+        ports:
+        - containerPort: 8080
+        env:
+        - name: MODEL_NAME
+          value: "{{MODEL_NAME}}"
+        - name: MODEL_VERSION
+          value: "{{VERSION}}"
+        resources:
+          requests:
+            cpu: "500m"
+            memory: "1Gi"
+          limits:
+            cpu: "2"
+            memory: "4Gi"
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{MODEL_NAME}}-service
+  namespace: ml-serving
+spec:
+  selector:
+    app: {{MODEL_NAME}}
+    color: blue
+  ports:
+  - port: 80
+    targetPort: 8080
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{MODEL_NAME}}-monitor
+  namespace: ml-serving
+spec:
+  selector:
+    matchLabels:
+      app: {{MODEL_NAME}}
+  endpoints:
+  - port: 80
+    path: /metrics
+    interval: 30s

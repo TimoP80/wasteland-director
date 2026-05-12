@@ -1,0 +1,91 @@
+name: ML Model CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'src/lib/python/ml_deploy/**'
+      - 'training/**'
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * *'  # Daily training check
+
+env:
+  REGISTRY: gcr.io
+  PROJECT_ID: wasteland
+  TRAINING_IMAGE: ${{ env.REGISTRY }}/${{ env.PROJECT_ID }}/ml-training
+  SERVING_IMAGE: ${{ env.REGISTRY }}/${{ env.PROJECT_ID }}/ml-serving
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements-modal.txt
+
+    - name: Run tests
+      run: |
+        python -c "from src.lib.python.ml_deploy import *"
+
+    - name: Build training image
+      run: |
+        docker build -t ${{ env.TRAINING_IMAGE }}:${{ github.sha }} -f Dockerfile.ml .
+        docker push ${{ env.TRAINING_IMAGE }}:${{ github.sha }}
+
+  train:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+    - name: Submit training job
+      run: |
+        kubectl apply -f k8s/ml-training.yaml
+        kubectl wait --for=condition=complete job/model-retraining --timeout=60m
+
+    - name: Check training results
+      run: |
+        # Check metrics and register model if improved
+
+  evaluate:
+    needs: train
+    runs-on: ubuntu-latest
+    steps:
+    - name: Evaluate model
+      run: |
+        # Compare against validation dataset
+        # F1, RMSE, Latency checks
+
+  deploy:
+    needs: evaluate
+    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+    - name: Deploy model
+      run: |
+        # Deploy using blue-green strategy
+        python -m ml_deploy.deployment deploy \
+          --strategy blue_green \
+          --service wasteland_classifier \
+          --model wasteland_classifier \
+          --version ${{ github.sha }}
+
+    - name: Health check
+      run: |
+        # Verify deployment health
+        kubectl rollout status deployment/{{ MODEL_NAME }}-blue -n ml-serving
+
+  monitor:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Start monitoring
+      run: |
+        # Trigger monitoring for deployed model
+        kubectl apply -f k8s/model-monitoring.yaml

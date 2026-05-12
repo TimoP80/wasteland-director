@@ -1,0 +1,78 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ml-training-worker
+  namespace: ml-training
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ml-training
+  template:
+    metadata:
+      labels:
+        app: ml-training
+    spec:
+      containers:
+      - name: trainer
+        image: gcr.io/wasteland/ml-training:latest
+        imagePullPolicy: Always
+        env:
+        - name: MODEL_REGISTRY_PATH
+          value: "/registry"
+        - name: MLFLOW_TRACKING_URI
+          value: "http://mlflow.ml-training.svc.cluster.local"
+        resources:
+          requests:
+            cpu: "1"
+            memory: "2Gi"
+          limits:
+            cpu: "4"
+            memory: "8Gi"
+        volumeMounts:
+        - name: data-volume
+          mountPath: /data
+        - name: registry-volume
+          mountPath: /registry
+      volumes:
+      - name: data-volume
+        persistentVolumeClaim:
+          claimName: training-data-pvc
+      - name: registry-volume
+        persistentVolumeClaim:
+          claimName: model-registry-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ml-training-service
+  namespace: ml-training
+spec:
+  selector:
+    app: ml-training
+  ports:
+  - port: 80
+    targetPort: 8080
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: model-retraining
+  namespace: ml-training
+spec:
+  schedule: "0 2 * * *"  # Daily at 2 AM
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - name: retraining
+            image: gcr.io/wasteland/ml-training:latest
+            command: ["python", "-m", "ml_deploy.training", "run"]
+            args:
+            - "--model-name=$(MODEL_NAME)"
+            - "--dataset=/data/latest.csv"
+            env:
+            - name: MODEL_NAME
+              value: "wasteland_classifier"
+          restartPolicy: OnFailure
